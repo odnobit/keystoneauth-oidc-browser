@@ -29,6 +29,9 @@ classifiers = [
 "Source" = "https://github.com/odnobit/keystoneauth-oidc-browser"
 "Bugs" = "https://github.com/odnobit/keystoneauth-oidc-browser/issues"
 
+[project.scripts]
+keystoneauth-oidc-logout = "keystoneauth_oidc_browser.logout:main"
+
 [project.entry-points."keystoneauth1.plugin"]
 v3oidcbrowser = "keystoneauth_oidc_browser.loading:OidcAuthorizationCodeCachedLoader"
 

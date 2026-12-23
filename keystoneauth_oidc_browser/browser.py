@@ -1,7 +1,7 @@
 """Browser half of the Authorization Code flow.
 
 Opens the identity provider's login page and catches the redirect on a
-one-shot HTTP server on localhost. Standard library only.
+short-lived HTTP server on localhost. Standard library only.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import hashlib
 import http.server
 import secrets
 import sys
-import time
+import threading
 import webbrowser
 from urllib.parse import parse_qs, urlparse
 
@@ -87,44 +87,83 @@ def make_pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-class _CallbackServer(http.server.HTTPServer):
+class _CallbackServer(http.server.ThreadingHTTPServer):
+    """Accepts only the redirect for ``path`` carrying ``state``.
+
+    Serves in the background from the start, a thread per connection, so
+    neither an idle connection nor a browser that blocks the caller can hold
+    up the redirect.
+    """
+
+    daemon_threads = True
     params: dict | None = None
+
+    def __init__(self, address: tuple[str, int], path: str, state: str):
+        self.path = path
+        self.state = state
+        self.done = threading.Event()
+        super().__init__(address, _CallbackHandler)
+        threading.Thread(
+            target=self.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True
+        ).start()
+
+    def close(self) -> None:
+        self.shutdown()
+        self.server_close()
 
 
 class _CallbackHandler(http.server.BaseHTTPRequestHandler):
     timeout = 10
 
     def do_GET(self):
-        query = parse_qs(urlparse(self.path).query)
-        params = {k: v[0] for k, v in query.items()}
+        url = urlparse(self.path)
+        accepted = False
+        params = {k: v[0] for k, v in parse_qs(url.query).items()}
 
-        if "code" in params or "error" in params:
-            self.server.params = params
-            page = _ERROR_PAGE if "error" in params else _PAGE
-            self.send_response(200)
-        else:
+        if url.path != self.server.path or not ("code" in params or "error" in params):
             page = b""
             self.send_response(404)
+        elif not secrets.compare_digest(
+            params.get("state", "").encode(), self.server.state.encode()
+        ):
+            # Not the answer to this login: keep waiting for the real one.
+            page = _ERROR_PAGE
+            self.send_response(400)
+        else:
+            self.server.params = params
+            accepted = True
+            page = _ERROR_PAGE if "error" in params else _PAGE
+            self.send_response(200)
 
-        self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(page)))
-        self.end_headers()
-        self.wfile.write(page)
+        try:
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+        finally:
+            # Only now: once woken, the process may exit before a later write.
+            if accepted:
+                self.server.done.set()
 
     def log_message(self, format, *args):
         """Do not log requests to stderr."""
 
 
-def open_browser(url: str) -> None:
-    print(
-        "Opening the login page in your browser. If it does not open, "
-        "visit:\n\n    %s\n" % url,
-        file=sys.stderr,
+def open_browser(url: str, launch: bool = True) -> None:
+    """Print the login URL and, if ``launch``, open it in a browser."""
+    intro = (
+        "Opening the login page in your browser. If it does not open, visit:"
+        if launch
+        else "To log in, visit:"
     )
-    webbrowser.open(url, new=1, autoraise=True)
+    print("%s\n\n    %s\n" % (intro, url), file=sys.stderr)
+    if launch:
+        webbrowser.open(url, new=1, autoraise=True)
 
 
-def bind_callback_server(host: str, port: int) -> _CallbackServer:
+def bind_callback_server(
+    host: str, port: int, path: str, state: str
+) -> _CallbackServer:
     """Start listening for the redirect.
 
     Done before the browser is opened, so a fast redirect cannot be missed.
@@ -132,7 +171,7 @@ def bind_callback_server(host: str, port: int) -> _CallbackServer:
     ``server.server_address``.
     """
     try:
-        return _CallbackServer((host, port), _CallbackHandler)
+        return _CallbackServer((host, port), path or "/", state)
     except OSError as e:
         raise exceptions.OidcCallbackError(
             "Cannot listen for the login redirect on %s:%s (%s). Is another "
@@ -140,33 +179,22 @@ def bind_callback_server(host: str, port: int) -> _CallbackServer:
         ) from e
 
 
-def wait_for_code(server: _CallbackServer, expected_state: str, timeout: float) -> str:
+def wait_for_code(server: _CallbackServer, timeout: float) -> str:
     """Wait for the redirect and return the authorization code."""
-    deadline = time.monotonic() + timeout
     try:
-        while server.params is None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise exceptions.OidcCallbackError(
-                    "Timed out after %ss waiting for the login to complete "
-                    "in the browser." % timeout
-                )
-            server.timeout = remaining
-            try:
-                server.handle_request()
-            except TimeoutError:
-                pass
+        if not server.done.wait(timeout):
+            raise exceptions.OidcCallbackError(
+                "Timed out after %ss waiting for the login to complete "
+                "in the browser." % timeout
+            )
     finally:
-        server.server_close()
+        server.close()
 
     params = server.params
+    assert params is not None  # noqa: S101 - set before ``done``
     if "error" in params:
         raise exceptions.OidcCallbackError(
             "The identity provider refused the login: %s %s"
             % (params["error"], params.get("error_description", ""))
-        )
-    if not secrets.compare_digest(params.get("state", ""), expected_state):
-        raise exceptions.OidcCallbackError(
-            "The login redirect carried an unexpected state; ignoring it."
         )
     return params["code"]

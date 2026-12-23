@@ -42,6 +42,12 @@ class OidcAuthorizationCodeCachedLoader(OpenIDConnectAuthorizationCode):
                     help="Seconds to wait for the browser login.",
                 ),
                 loading.Opt(
+                    "open-browser",
+                    default="true",
+                    help="Open the login page in a browser. If false, only "
+                    "print its URL.",
+                ),
+                loading.Opt(
                     "token-cache-enabled",
                     default="true",
                     help="Cache Keystone tokens between runs.",

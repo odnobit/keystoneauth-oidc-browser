@@ -13,7 +13,7 @@ no usable token is cached.
 ```bash
 pip install .
 # or, into an isolated python-openstackclient
-pipx inject python-openstackclient .
+pipx inject --include-apps python-openstackclient .   # --include-apps adds the logout command
 ```
 
 ## Usage
@@ -57,6 +57,7 @@ In addition to the upstream `v3oidcauthcode` options:
 |---|---|---|---|
 | `--os-redirect-uri` | `OS_REDIRECT_URI` | `http://127.0.0.1` | without a port, a free one is picked |
 | `--os-redirect-timeout` | `OS_REDIRECT_TIMEOUT` | `120` | seconds to wait for the browser login |
+| `--os-open-browser` | `OS_OPEN_BROWSER` | `true` | `false` only prints the login URL |
 | `--os-authorization-endpoint` | `OS_AUTHORIZATION_ENDPOINT` | from discovery | override the authorization endpoint |
 | `--os-code` | `OS_CODE` | — | use your own authorization code, skip the browser |
 | `--os-client-secret` | `OS_CLIENT_SECRET` | — | confidential clients only |
@@ -72,7 +73,8 @@ In addition to the upstream `v3oidcauthcode` options:
   `http://127.0.0.1`: Keycloak then redirects to port 80 and the login fails.
 * **Fixed port:** set `OS_REDIRECT_URI=http://127.0.0.1:8080` for IdPs that need an exact URI,
   or for remote hosts with port forwarding (`ssh -L 8080:127.0.0.1:8080 ...`).
-* **No browser:** the login URL is also printed to the terminal.
+* **No browser:** the login URL is also printed to the terminal. Set `OS_OPEN_BROWSER=false` to only
+  print it, for example on a headless host with port forwarding.
 * **Parallel commands:** with an empty cache each one starts its own login. Log in once first
   (`openstack token issue`).
 
@@ -90,9 +92,24 @@ In addition to the upstream `v3oidcauthcode` options:
   each account on the same cloud.
 * A custom `OS_TOKEN_CACHE_DIR` is created with mode `0700`. An existing one that the group or
   others can access is left unchanged, and caching is off with a warning (Linux, macOS).
-* To log out, delete the cache directory, run `openstack token revoke`, or run
-  `keyring del keystoneauth-v3oidcbrowser cache-key`.
 * Works with the openstacksdk keyring cache (`cache: {auth: true}` in `clouds.yaml`).
+
+## Logout
+
+```bash
+keystoneauth-oidc-logout                  # uses OS_TOKEN_CACHE_DIR if set
+keystoneauth-oidc-logout --cache-dir DIR  # for token_cache_dir from clouds.yaml
+```
+
+It deletes the cached tokens of all clouds in that directory. It is local only:
+
+* Nothing is revoked in Keystone. A copy of a token stays valid until it expires.
+* The single sign-on session at the identity provider stays open, so the next login may not ask
+  for a password. On a shared machine, also sign out at the identity provider in the browser.
+* The openstacksdk keyring cache (`cache: {auth: true}`) is separate and is not cleared.
+
+`openstack token revoke` is not a logout: it revokes only the scoped token, and the next command
+gets a new one from the cached unscoped token.
 
 ## Development
 
@@ -116,5 +133,5 @@ git tag -s 1.2.0 -m "keystoneauth-oidc-browser 1.2.0"
 git push origin 1.2.0
 ```
 
-The `Release` workflow builds the sdist and wheel, publishes them to PyPI (Trusted Publishing)
+The tagged commit must be on `main`. The `Release` workflow runs all of CI on it, then publishes the sdist and wheel to PyPI (Trusted Publishing)
 and creates a GitHub release with generated notes.

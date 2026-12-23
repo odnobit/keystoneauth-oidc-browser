@@ -620,3 +620,17 @@ def test_registers_one_name_that_nobody_else_uses():
 
     assert ours == {"v3oidcbrowser"}
     assert owners["v3oidcbrowser"] == {"keystoneauth-oidc-browser"}
+
+
+@pytest.mark.parametrize("value, launched", [(None, True), ("false", False)])
+def test_open_browser_option(cache_dir, value, launched):
+    plugin = loading.get_plugin_loader("v3oidcbrowser").load_from_options(
+        auth_url=AUTH_URL,
+        identity_provider="idp",
+        protocol="openid",
+        client_id="client",
+        discovery_endpoint=DISCOVERY_URL,
+        token_cache_dir=cache_dir,
+        open_browser=value,
+    )
+    assert plugin.open_browser is launched
