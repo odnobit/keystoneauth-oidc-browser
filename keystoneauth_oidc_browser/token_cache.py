@@ -245,6 +245,31 @@ class FileTokenCache:
             return
         self._unlink(self._path(key))
 
+    def clear(self) -> int:
+        """Remove every token file and return how many there were.
+
+        Unlike the rest of the cache this raises ``OSError`` on failure: a
+        logout must not look successful while tokens are left behind. Works on
+        a directory the cache refuses to use, and leaves other files alone.
+        """
+        try:
+            names = os.listdir(self.cache_dir)
+        except FileNotFoundError:
+            return 0
+
+        removed = 0
+        for name in names:
+            # A temporary file, left by a killed process, holds a token too.
+            temporary = name.startswith(_TMP_PREFIX) and name.endswith(_SUFFIX)
+            if not (temporary or _ENTRY_NAME.fullmatch(name)):
+                continue
+            try:
+                os.unlink(os.path.join(self.cache_dir, name))
+            except FileNotFoundError:
+                continue
+            removed += 1
+        return removed
+
     def purge_expired(self) -> None:
         """Remove entries whose token has expired."""
         now = time.time()

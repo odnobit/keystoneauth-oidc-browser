@@ -63,6 +63,7 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
     :param authorization_endpoint: the identity provider's authorization
         endpoint, taken from the discovery document when not given.
     :param redirect_timeout: seconds to wait for the browser login.
+    :param open_browser: whether to open the login page, or only print its URL.
     :param token_cache_enabled: whether to use the cache at all.
     :param token_cache_dir: where to keep tokens, the platform's per-user
         cache directory when not given.
@@ -78,6 +79,7 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
         token_cache_min_ttl=TOKEN_CACHE_MIN_TTL,
         authorization_endpoint: str | None = None,
         redirect_timeout=REDIRECT_TIMEOUT,
+        open_browser=True,
         **kwargs,
     ):
         if len(args) < 5:
@@ -88,6 +90,7 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
         self.redirect_timeout = int(
             REDIRECT_TIMEOUT if redirect_timeout is None else redirect_timeout
         )
+        self.open_browser = _to_bool(True if open_browser is None else open_browser)
         self.token_cache_min_ttl = int(
             TOKEN_CACHE_MIN_TTL if token_cache_min_ttl is None else token_cache_min_ttl
         )
@@ -187,8 +190,12 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
             return payload
 
         redirect = urlparse(self.redirect_uri)
+        state = secrets.token_urlsafe(32)
         server = browser.bind_callback_server(
-            redirect.hostname or "127.0.0.1", redirect.port or 0
+            redirect.hostname or "127.0.0.1",
+            redirect.port or 0,
+            redirect.path,
+            state,
         )
         if redirect.port:
             redirect_uri = self.redirect_uri
@@ -199,7 +206,6 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
             ).geturl()
 
         verifier, challenge = browser.make_pkce_pair()
-        state = secrets.token_urlsafe(32)
         query = {
             "client_id": self.client_id,
             "response_type": "code",
@@ -214,12 +220,12 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
                 self._get_authorization_endpoint(session),
                 urlencode(query),
             )
-            browser.open_browser(url)
+            browser.open_browser(url, self.open_browser)
         except Exception:
-            server.server_close()
+            server.close()
             raise
 
-        code = browser.wait_for_code(server, state, self.redirect_timeout)
+        code = browser.wait_for_code(server, self.redirect_timeout)
 
         return {
             "redirect_uri": redirect_uri,
