@@ -88,6 +88,8 @@ In addition to the upstream `v3oidcauthcode` options:
   `0600` files, and a warning is logged.
 * The cache is keyed by configuration, not by user. Use a separate `OS_TOKEN_CACHE_DIR` for
   each account on the same cloud.
+* A custom `OS_TOKEN_CACHE_DIR` is created with mode `0700`. An existing one that the group or
+  others can access is left unchanged, and caching is off with a warning (Linux, macOS).
 * To log out, delete the cache directory, run `openstack token revoke`, or run
   `keyring del keystoneauth-v3oidcbrowser cache-key`.
 * Works with the openstacksdk keyring cache (`cache: {auth: true}` in `clouds.yaml`).

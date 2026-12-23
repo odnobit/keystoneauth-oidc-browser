@@ -64,10 +64,12 @@ class FileTokenCache:
     """A directory of token files, one per cache key.
 
     :param cache_dir: where to keep the files, the platform's per-user cache
-        directory when not given.
+        directory when not given. A given directory that others can access is
+        left as it is and not used.
     """
 
     def __init__(self, cache_dir: str | None = None):
+        self._own_dir = not cache_dir
         self.cache_dir = os.path.expanduser(cache_dir or default_cache_dir())
         self._usable: bool | None = None
         self._cipher: AESGCM | None = None
@@ -97,6 +99,13 @@ class FileTokenCache:
                 )
                 return False
             if stat.S_IMODE(st.st_mode) & 0o077:
+                if not self._own_dir:
+                    LOG.warning(
+                        "Token cache disabled, %s is accessible to other users. "
+                        "Use a dedicated directory with mode 0700",
+                        self.cache_dir,
+                    )
+                    return False
                 try:
                     os.chmod(self.cache_dir, 0o700)
                 except OSError as e:
