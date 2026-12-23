@@ -79,7 +79,9 @@ In addition to the upstream `v3oidcauthcode` options:
 ## Token cache
 
 * Tokens are cached per cloud (`auth_url`) and scope. Switching projects rescopes without a
-  browser login. On a `401`, the plugin rescopes, and logs in again only if that fails.
+  browser login. If a rescope with the cached unscoped token gets a `401`, the plugin checks that
+  token, and logs in again only if Keystone rejects the token itself. A project you have no access
+  to fails at once.
 * Tokens are encrypted (AES-256-GCM) with a key stored in the OS keyring
   ([keyring](https://pypi.org/project/keyring/), service `keystoneauth-v3oidcbrowser`, user
   `cache-key`). Without a keyring (e.g. SSH or CI on Linux), tokens are stored in plain text in

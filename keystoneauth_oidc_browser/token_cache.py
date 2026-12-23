@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -43,6 +44,7 @@ KEYRING_USERNAME = "cache-key"
 _APP_DIR = os.path.join("keystoneauth", "v3oidcbrowser")
 _SUFFIX = ".json"
 _TMP_PREFIX = ".tmp-"
+_ENTRY_NAME = re.compile(r"[0-9a-f]{64}" + re.escape(_SUFFIX))
 
 
 def default_cache_dir() -> str:
@@ -243,7 +245,7 @@ class FileTokenCache:
             return
 
         for name in names:
-            if name.startswith(_TMP_PREFIX) or not name.endswith(_SUFFIX):
+            if not _ENTRY_NAME.fullmatch(name):
                 continue
             path = os.path.join(self.cache_dir, name)
             try:
