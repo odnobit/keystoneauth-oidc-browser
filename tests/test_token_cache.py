@@ -161,15 +161,33 @@ def test_purge_leaves_other_files_alone(cache_dir):
 
 
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only")
-def test_loose_permissions_are_tightened(cache_dir):
+def test_loose_default_dir_is_tightened(monkeypatch, tmp_path):
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    path = default_cache_dir()
+    os.makedirs(path)
+    os.chmod(path, 0o777)
+
+    cache = FileTokenCache()
+    cache.set("k", "state", time.time() + 3600)
+
+    assert _mode(path) == 0o700
+    assert cache.get("k") == "state"
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only")
+@pytest.mark.parametrize("mode", [0o750, 0o755, 0o777])
+def test_loose_given_dir_is_left_alone(cache_dir, mode, caplog):
     os.makedirs(cache_dir)
-    os.chmod(cache_dir, 0o777)
+    os.chmod(cache_dir, mode)
 
     cache = FileTokenCache(cache_dir)
     cache.set("k", "state", time.time() + 3600)
 
-    assert _mode(cache_dir) == 0o700
-    assert cache.get("k") == "state"
+    assert cache.get("k") is None
+    assert _mode(cache_dir) == mode
+    assert os.listdir(cache_dir) == []
+    assert "accessible to other users" in caplog.text
 
 
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only")
