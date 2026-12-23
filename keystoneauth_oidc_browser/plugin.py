@@ -230,19 +230,33 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
     def get_unscoped_auth_ref(self, session, **kwargs):
         key = self._unscoped_key()
 
-        if self._served_cached_unscoped:
-            self._served_cached_unscoped = False
-            self._forget(key)
-        else:
-            auth_ref = self._load(key)
-            if auth_ref is not None:
-                LOG.debug("Using the cached unscoped token")
-                self._served_cached_unscoped = True
-                return auth_ref
+        auth_ref = self._load(key)
+        if auth_ref is not None:
+            LOG.debug("Using the cached unscoped token")
+            self._served_cached_unscoped = True
+            return auth_ref
 
         auth_ref = super().get_unscoped_auth_ref(session)
         self._store(key, auth_ref)
         return auth_ref
+
+    def _is_token_rejected(self, session, token: str) -> bool:
+        """Ask Keystone whether ``token`` itself is no longer valid.
+
+        Only a clear refusal counts: when the check cannot tell, the token
+        is kept.
+        """
+        try:
+            response = session.get(
+                "%s/auth/tokens" % self.auth_url.rstrip("/"),
+                headers={"X-Auth-Token": token, "X-Subject-Token": token},
+                authenticated=False,
+                raise_exc=False,
+            )
+        except ks_exceptions.ClientException as e:
+            LOG.debug("Could not check the cached unscoped token: %s", e)
+            return False
+        return response.status_code in (401, 404)
 
     def get_auth_ref(self, session, **kwargs):
         key = self._scoped_key()
@@ -252,17 +266,21 @@ class OidcAuthorizationCodeCached(OidcAuthorizationCode):
             LOG.debug("Using the cached token")
             return auth_ref
 
+        self._served_cached_unscoped = False
         try:
-            try:
-                auth_ref = super().get_auth_ref(session)
-            except ks_exceptions.Unauthorized:
-                if not self._served_cached_unscoped:
+            auth_ref = super().get_auth_ref(session)
+        except ks_exceptions.Unauthorized:
+            if not self._served_cached_unscoped:
+                raise
+            unscoped_key = self._unscoped_key()
+            unscoped = self._load(unscoped_key)
+            if unscoped is not None:
+                if not self._is_token_rejected(session, unscoped.auth_token):
                     raise
-                LOG.debug("The cached unscoped token was refused, authenticating again")
-                self._unscoped_auth_ref = None
-                auth_ref = super().get_auth_ref(session)
-        finally:
-            self._served_cached_unscoped = False
+                self._forget(unscoped_key)
+            LOG.debug("The cached unscoped token was refused, authenticating again")
+            self._unscoped_auth_ref = None
+            auth_ref = super().get_auth_ref(session)
 
         self._store(key, auth_ref)
         return auth_ref

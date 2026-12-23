@@ -147,6 +147,19 @@ def test_purge_expired(cache_dir):
     assert len(os.listdir(cache_dir)) == 1
 
 
+def test_purge_leaves_other_files_alone(cache_dir):
+    os.makedirs(cache_dir, mode=0o700)
+    others = ["report.json", "a" * 63 + ".json", "A" * 64 + ".json"]
+    others.append("b" * 64 + ".json.bak")
+    for name in others:
+        with open(os.path.join(cache_dir, name), "w") as f:
+            json.dump({"expires_at": 0}, f)
+
+    FileTokenCache(cache_dir).purge_expired()
+
+    assert sorted(os.listdir(cache_dir)) == sorted(others)
+
+
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX only")
 def test_loose_permissions_are_tightened(cache_dir):
     os.makedirs(cache_dir)

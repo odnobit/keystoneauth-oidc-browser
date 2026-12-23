@@ -9,6 +9,7 @@ import urllib.request
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
+import requests
 from keystoneauth1 import exceptions as ks_exceptions
 from keystoneauth1 import fixture, loading, session
 
@@ -56,6 +57,12 @@ class Keystone:
             headers={"X-Subject-Token": UNSCOPED_TOKEN},
         )
         self.set_rescope(ttl)
+        self.set_check()
+
+    def set_check(self, status=200):
+        self.check = self.mock.get(
+            self.auth_url + "/auth/tokens", status_code=status, json={}
+        )
 
     def set_rescope(self, ttl=3600, status=201):
         body = fixture.V3Token(
@@ -318,6 +325,7 @@ def test_authorization_endpoint_option_skips_discovery(
 def test_refused_unscoped_token_is_replaced(keystone, cache_dir):
     authenticate(make_plugin(cache_dir))
     keystone.mock.reset_mock()
+    keystone.set_check(status=404)
 
     # The scoped token is not cached for this project; the cached unscoped
     # token has been revoked, so the first rescope fails.
@@ -344,6 +352,7 @@ def test_refused_unscoped_token_triggers_browser_login(
 ):
     authenticate(make_plugin(cache_dir))
     keystone.mock.reset_mock()
+    keystone.set_check(status=404)
     good = fixture.V3Token(expires=_expires(3600), project_name="other")
     keystone.mock.post(
         RESCOPE_URL,
@@ -359,15 +368,45 @@ def test_refused_unscoped_token_triggers_browser_login(
     assert len(fake_browser.queries) == 1
 
 
-def test_rescope_refused_after_fresh_login_is_raised(keystone, cache_dir, fake_browser):
-    # No access to the project: logging in again cannot help, so give up
-    # after one attempt instead of looping.
+def test_project_without_access_keeps_the_unscoped_token(
+    keystone, cache_dir, fake_browser
+):
     authenticate(make_plugin(cache_dir))
     keystone.set_rescope(status=401)
+    keystone.mock.reset_mock()
 
     with pytest.raises(ks_exceptions.Unauthorized):
         authenticate(make_plugin(cache_dir, code=None, project_name="other"))
-    assert len(fake_browser.queries) == 1
+
+    assert fake_browser.queries == []
+    assert keystone.check.call_count == 1
+    headers = keystone.check.last_request.headers
+    assert headers["X-Auth-Token"] == UNSCOPED_TOKEN
+    assert headers["X-Subject-Token"] == UNSCOPED_TOKEN
+
+    # Another project still works without logging in.
+    keystone.set_rescope()
+    authenticate(make_plugin(cache_dir, code=None, project_name="third"))
+    assert keystone.idp_token.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "check",
+    [{"status_code": 403}, {"status_code": 503}, {"exc": requests.ConnectionError}],
+)
+def test_inconclusive_token_check_keeps_the_token(
+    keystone, cache_dir, fake_browser, check
+):
+    authenticate(make_plugin(cache_dir))
+    keystone.set_rescope(status=401)
+    keystone.mock.get(RESCOPE_URL, **check)
+
+    with pytest.raises(ks_exceptions.Unauthorized):
+        authenticate(make_plugin(cache_dir, code=None, project_name="other"))
+
+    assert fake_browser.queries == []
+    plugin = make_plugin(cache_dir)
+    assert plugin._load(plugin._unscoped_key()) is not None
 
 
 def test_used_code_is_not_exchanged_again(keystone, cache_dir, fake_browser):
@@ -375,6 +414,7 @@ def test_used_code_is_not_exchanged_again(keystone, cache_dir, fake_browser):
     authenticate(plugin)
     plugin.invalidate()
     keystone.mock.reset_mock()
+    keystone.set_check(status=404)
     good = fixture.V3Token(expires=_expires(3600), project_name="proj")
     keystone.mock.post(
         RESCOPE_URL,
@@ -431,6 +471,7 @@ def test_service_401_with_revoked_unscoped_logs_in_again(
     keystone, cache_dir, fake_browser
 ):
     authenticate(make_plugin(cache_dir))
+    keystone.set_check(status=404)
     servers = keystone.mock.get(
         "https://compute.example.com/servers",
         [{"status_code": 401}, {"status_code": 200, "json": {}}],
